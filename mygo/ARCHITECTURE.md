@@ -167,9 +167,17 @@ macOS/Linux input layer is future work.
 | Cursor hide/restore | `--background --quit-after 5` + `GetIconInfo` mask check | before `hbmColor=True ff=0.76`; during `hbmColor=False` (transparent); after `hbmColor=True ff=0.76`; no leftovers |
 | Yarn | `--background --yarn --quit-after 3` | ball rendered next to cat over real desktop; exit 0 |
 | Platform live hook test | `CATCURSOR_OS_TESTS=1 go test -run TestHooksLive` | wheel event through WH_MOUSE_LL, cursor hide/restore, Shutdown |
+| Studio theme | hidden `--snapshot` (`studio-light.png`) | light theme + gold accent forced regardless of desktop dark mode: white fields, gold switch/slider, light segmented control |
+| Tray menu | isolated second instance (`CATCURSOR_APP_NAME`, `-tags automation`) driven by `mygo-automation` | `trays` lists icon with menu; `tray-menu` shows Turn On / Style (12 radio + icons) / Yarn disabled / Sound Effects checked / Customize… / Quit; `tray Style Marmalade` → `selected:"marmalade"`; `tray "Sound Effects"` → `sounds:false`; `tray "Quit Cat Cursor"` exits cleanly |
 
 Not verified here: audible sound (VM has no WASAPI endpoint; decode/play path
-tested), tray icon/menu visuals beyond creation-without-error (mechanics proven
-in the F4 probe with mygo-automation), yarn drag/right-click interaction through
-the real input region (region mechanism proven in F1), multi-monitor / DPI ≠ 100%
-coordinates, and macOS/Linux runtime behavior.
+tested), a literal pointer click on the tray icon opening the menu (menu
+registration and item callbacks verified via mygo-automation; left/right click
+paths follow mygo's trayMessage → MenuWillOpen/PopUpMenu), yarn drag/right-click
+interaction through the real input region (region mechanism proven in F1),
+multi-monitor / DPI ≠ 100% coordinates, and macOS/Linux runtime behavior.
+
+Studio appearance: the window locks `ui.LightTheme().WithAccent(colGold)` and
+the app forces `mygo.Theme.SetSource(mygo.ThemeLight)`, mirroring the SwiftUI
+original's `.preferredColorScheme(.light)` and `.tint(gold)` so controls never
+inherit a dark desktop theme on top of the light page and card colors.

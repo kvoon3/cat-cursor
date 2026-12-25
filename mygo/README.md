@@ -51,6 +51,15 @@ CLI helpers used for verification:
 | `--icon <px> <path>` | write the app icon PNG |
 | `--sheet <path>` | write the full pose/style sheet PNG |
 
+Dev helpers:
+
+- `go build -tags automation .` includes mygo's automation plugin so
+  `mygo-automation` can list windows, trays and menus of the running app.
+- `CATCURSOR_APP_NAME=<name>` gives an instance its own single-instance key
+  and mygo data folder, so a test instance can run beside a live one.
+- `--snapshot` skips the single-instance lock, tray and hotkey and renders the
+  Studio hidden, so it can capture a window while an instance keeps running.
+
 ## Data
 
 Settings and custom styles live in `%AppData%\Cat Cursor` (macOS/Linux:
@@ -70,8 +79,10 @@ the platform config dir), overridable with `CATCURSOR_DIR`:
 | Global mouse/keyboard hooks, cursor hiding, system volume, foreground/menu detection | implemented with Win32 (`platform_windows.go`) | fallback: follows the pointer via `mygo.Screen`, no global clicks/keys/volume/hide |
 
 On Windows the port maps the original Control-Option-Command-C to
-`Ctrl+Alt+C` (`CmdOrCtrl+Alt+C`), and the tray menu opens on left click (the
-menu also opens on right click natively).
+`Ctrl+Alt+C` (`CmdOrCtrl+Alt+C`). The tray menu opens on left click (rebuilt
+each time it opens) and on right click natively; on Windows 11 new tray icons
+start in the notification-area overflow unless pinned. The Studio is always
+light with a gold accent, like the macOS original, whatever the desktop theme.
 
 ## Notes and limitations
 

@@ -95,6 +95,7 @@ type Studio struct {
 
 	emojiGuard bool
 	viewed     bool
+	themed     bool
 }
 
 func NewStudio(m *Model, o StudioOptions) *Studio {
@@ -300,6 +301,12 @@ func pillOn(cond func() bool) s.Attr {
 
 func (st *Studio) View() {
 	st.ctx = ui.Current()
+	if !st.themed {
+		// The Studio is light with a gold accent whatever the desktop's
+		// appearance (SwiftUI's preferredColorScheme(.light) + tint(gold)).
+		st.themed = true
+		st.ctx.SetTheme(ui.LightTheme().WithAccent(colGold))
+	}
 	if !st.viewed {
 		st.viewed = true
 		st.registerWatches()

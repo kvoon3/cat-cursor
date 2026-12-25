@@ -76,9 +76,21 @@ func main() {
 		initialTab = 1
 	}
 
-	mygo.App.SetName("Cat Cursor")
-	if !mygo.App.RequestSingleInstanceLock() {
-		return
+	// CATCURSOR_APP_NAME runs a second instance beside a live one (its
+	// single-instance key and mygo data folder take the name).
+	appName := "Cat Cursor"
+	if v := os.Getenv("CATCURSOR_APP_NAME"); v != "" {
+		appName = v
+	}
+	mygo.App.SetName(appName)
+	// The Studio is light with a gold accent, like the SwiftUI original's
+	// preferredColorScheme(.light) and tint(gold): keep window chrome light
+	// even on a dark desktop.
+	mygo.Theme.SetSource(mygo.ThemeLight)
+	if !snapshot {
+		if !mygo.App.RequestSingleInstanceLock() {
+			return
+		}
 	}
 
 	model := NewModel()
@@ -103,6 +115,7 @@ func main() {
 			studioWin = mygo.NewWindow(mygo.WindowOptions{
 				Title: "Cat Cursor", Width: 940, Height: 730,
 				MinWidth: 860, MinHeight: 690, StateKey: "studio",
+				Hidden:  snapshot,
 				Content: ui.View(studio.View),
 			})
 			studio.SetWindow(studioWin)
@@ -113,13 +126,34 @@ func main() {
 				}
 			})
 		}
-		studioWin.Show()
-		studioWin.Focus()
+		if !snapshot {
+			studioWin.Show()
+			studioWin.Focus()
+		}
 	}
 
-	mygo.App.OnSecondInstance(func(args []string, cwd string) { openStudio() })
+	if !snapshot {
+		mygo.App.OnSecondInstance(func(args []string, cwd string) { openStudio() })
+	}
 
 	mygo.App.WhenReady(func() {
+		if snapshot {
+			// Verification mode: render the Studio hidden, without the
+			// overlay, tray or hotkey, capture it as PNG and quit. Skipping
+			// the single-instance lock lets it run beside a live instance.
+			openStudio()
+			go func() {
+				time.Sleep(2200 * time.Millisecond)
+				png, err := studioWin.CapturePage()
+				if err != nil {
+					fmt.Fprintln(os.Stderr, "snapshot:", err)
+				} else if err := os.WriteFile(snapshotPath, png, 0o644); err != nil {
+					fmt.Fprintln(os.Stderr, "snapshot:", err)
+				}
+				mygo.App.Quit()
+			}()
+			return
+		}
 		plat = NewPlatform()
 		overlay = NewOverlay(model, plat, sounds)
 		if selftest {
@@ -153,6 +187,7 @@ func main() {
 
 		tr, err := mygo.NewTray(mygo.TrayOptions{
 			ID: "main", Icon: trayIconPNG(model.Current()), ToolTip: "Cat Cursor",
+			Menu: buildMenu(model, overlay, openStudio),
 		})
 		if err != nil {
 			log.Printf("catcursor: tray: %v", err)
@@ -160,9 +195,13 @@ func main() {
 			refresher.setTray(tr)
 			tr.OnMenuWillOpen(func() { tr.SetMenu(buildMenu(model, overlay, openStudio)) })
 			tr.OnClick(func() {
-				if runtime.GOOS == "windows" {
-					tr.PopUpMenu()
+				// Windows opens the menu on right click only, and panels on
+				// Linux send activation; macOS shows a set menu by itself.
+				if runtime.GOOS == "darwin" {
+					return
 				}
+				tr.SetMenu(buildMenu(model, overlay, openStudio))
+				tr.PopUpMenu()
 			})
 		}
 		if err := mygo.GlobalShortcut.Register("CmdOrCtrl+Alt+C", func() {
@@ -182,22 +221,6 @@ func main() {
 			}
 		})
 
-		if snapshot {
-			// Verification mode: open the Studio, let thumbnails render,
-			// capture the window as PNG and quit. The overlay stays off.
-			openStudio()
-			go func() {
-				time.Sleep(2200 * time.Millisecond)
-				png, err := studioWin.CapturePage()
-				if err != nil {
-					fmt.Fprintln(os.Stderr, "snapshot:", err)
-				} else if err := os.WriteFile(snapshotPath, png, 0o644); err != nil {
-					fmt.Fprintln(os.Stderr, "snapshot:", err)
-				}
-				mygo.App.Quit()
-			}()
-			return
-		}
 		if selftest {
 			overlay.SetScript(SelfTestScript())
 			overlay.Start()
