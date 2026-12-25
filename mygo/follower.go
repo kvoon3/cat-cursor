@@ -124,17 +124,14 @@ func (f *Follower) Step(dt float64, m MouseSample) {
 		f.cooldown = 3
 	}
 
-	// Where to look and stand: paws just behind the pointer.
-	const reach float32 = 33
-	paw := func(h float32) (float64, float64) {
-		g := ProjectGround(cos32(h)*reach, sin32(h)*reach)
-		return float64(g.X) * k, float64(g.Y)*k - 1
-	}
+	// Where to look and stand: paws just behind the pointer. Screen points
+	// are y down while the canvas and ground plane are y up, so the vertical
+	// components flip at this boundary (see pawOffset).
 	tox := float64(m.P.X) - float64(f.Pos.X)
 	toy := float64(m.P.Y) - float64(f.Pos.Y)
 	dist := math.Hypot(tox, toy)
 	if dist > 38*k {
-		f.wanted = float32(math.Atan2(float64(toy)/0.62, float64(tox)))
+		f.wanted = float32(math.Atan2(-float64(toy)/0.62, float64(tox)))
 	} else if f.Idle > 0.35 && !m.Left && act != ActFall && act != ActPurr {
 		// Settle facing the viewer, so the body never hides what the pointer is on for long.
 		if cos32(f.wanted) <= 0 {
@@ -150,9 +147,9 @@ func (f *Follower) Step(dt float64, m MouseSample) {
 		d := turn * float32(1-math.Exp(-18*dt))
 		f.Anim.Heading = wrapAngle(f.Anim.Heading + max(-maxTurn, min(maxTurn, d)))
 	}
-	qx, qy := paw(f.Anim.Heading)
-	goalX := float64(m.P.X) - qx
-	goalY := float64(m.P.Y) - qy
+	off := pawOffset(f.Anim.Heading, k)
+	goalX := float64(m.P.X) - float64(off.X)
+	goalY := float64(m.P.Y) - float64(off.Y)
 	ex := goalX - float64(f.Pos.X)
 	ey := goalY - float64(f.Pos.Y)
 	err := math.Hypot(ex, ey)
@@ -283,4 +280,19 @@ func (f *Follower) Jump(to V2) {
 	f.Pos = to
 	p := to
 	f.last = &p
+}
+
+// pawOffset is the screen offset (y down) from the cat's feet at pos to the
+// point its front paws touch, for a heading in the canvas's y-up convention.
+// It is the ground reach of 33 units ahead of the feet, projected by camS,
+// flipped into screen space, and nudged 1 point as in the Swift original.
+func pawOffset(heading float32, k float64) V2 {
+	g := ProjectGround(cos32(heading)*33, sin32(heading)*33)
+	return V2{float32(float64(g.X) * k), float32(1 - float64(g.Y)*k)}
+}
+
+// pawContact is where the front paws touch on screen for a cat standing at pos.
+func pawContact(pos V2, heading float32, k float64) V2 {
+	o := pawOffset(heading, k)
+	return V2{pos.X + o.X, pos.Y + o.Y}
 }

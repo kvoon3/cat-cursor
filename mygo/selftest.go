@@ -45,9 +45,9 @@ func RunLogicTest() bool {
 
 	f := fresh()
 	check("settles to idle", f.Anim.Act() == ActIdle, f.Anim.Act())
-	paw := ProjectGround(cos32(f.Anim.Heading)*33, sin32(f.Anim.Heading)*33)
+	pc := pawContact(f.Pos, f.Anim.Heading, 0.72)
 	check("paws rest on the pointer",
-		math.Hypot(float64(f.Pos.X)+float64(paw.X)*0.72-500, float64(f.Pos.Y)+float64(paw.Y)*0.72-501) < 2)
+		math.Hypot(float64(pc.X)-500, float64(pc.Y)-500) < 2, pc)
 	for _, d := range []struct {
 		name string
 		x, y float32

@@ -88,13 +88,17 @@ func catWindowGeometry(pos V2, sizePct, shrink float64) (ox, oy, w, h float64) {
 	q := k * shrink
 	w = float64(CanvasW) * k
 	h = float64(CanvasH) * k
+	// Screen points are y down and window origins are top-left. The canvas
+	// ground point sits OriginU.y units above the canvas bottom, i.e.
+	// CanvasH-OriginU.y units below the canvas top.
+	top := float64(CanvasH) - float64(OriginU.Y)
 	if q < k*0.995 {
 		return float64(pos.X) - float64(OriginU.X)*q,
-			float64(pos.Y) - float64(OriginU.Y)*q,
+			float64(pos.Y) - top*q,
 			w * shrink, h * shrink
 	}
 	return float64(pos.X) - float64(OriginU.X)*k,
-		float64(pos.Y) - float64(OriginU.Y)*k, w, h
+		float64(pos.Y) - top*k, w, h
 }
 
 func roundDip(v float64) int { return int(math.Round(v)) }

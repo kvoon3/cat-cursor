@@ -12,17 +12,18 @@ func approx(a, b float64) bool { return math.Abs(a-b) < 0.001 }
 func TestCatWindowGeometry(t *testing.T) {
 	pos := V2{500, 300}
 	ox, oy, w, h := catWindowGeometry(pos, 72, 1)
-	// k = 0.72; origin = pos - OriginU*k; size = canvas*k.
+	// k = 0.72; top-left = pos - (OriginU.x, CanvasH-OriginU.y)*k.
+	const drop = 220 - 58 // CanvasH - OriginU.y
 	if !approx(w, 172.8) || !approx(h, 158.4) {
 		t.Errorf("size = %v x %v, want 172.8 x 158.4", w, h)
 	}
-	if !approx(ox, 500-120*0.72) || !approx(oy, 300-58*0.72) {
-		t.Errorf("origin = %v,%v want %v,%v", ox, oy, 500-120*0.72, 300-58*0.72)
+	if !approx(ox, 500-120*0.72) || !approx(oy, 300-drop*0.72) {
+		t.Errorf("origin = %v,%v want %v,%v", ox, oy, 500-120*0.72, 300-drop*0.72)
 	}
-	// Feet stay fixed under shrink: origin + OriginU*q == pos.
+	// Feet stay fixed under shrink: origin + (OriginU.x, drop)*q == pos.
 	ox, oy, w, h = catWindowGeometry(pos, 72, 0.62)
 	q := 0.72 * 0.62
-	if !approx(ox+120*q, 500) || !approx(oy+58*q, 300) {
+	if !approx(ox+120*q, 500) || !approx(oy+drop*q, 300) {
 		t.Errorf("shrunk origin %v,%v does not keep feet at %v,%v", ox, oy, pos.X, pos.Y)
 	}
 	if !approx(w, 172.8*0.62) || !approx(h, 158.4*0.62) {

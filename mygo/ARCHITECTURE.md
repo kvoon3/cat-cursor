@@ -63,6 +63,14 @@ Tests: `core_test.go`, `render_test.go`, `sounds_test.go`, `platform_windows_tes
 
 ## Rendering
 
+Coordinate note: screen points (pointer, follower Pos, window positions) are
+y-down as mygo/Win32 use them, while the rig, canvas and shader stay y-up as in
+Swift. `Follower` flips at that boundary: `wanted = atan2(-dy/0.62, dx)`, and
+`pawOffset` flips the ground projection's y (`1 - g.Y*k`). `catWindowGeometry`
+places the window top-left at `pos - (OriginU.x, CanvasH - OriginU.y) * k`, so
+the canvas ground point (OriginU.y above the bottom, i.e. CanvasH-OriginU.y
+below the top) lands on the feet.
+
 1. `BuildRig` produces the original `RigFrame`: prims (capsule SDFs, 5 vec4 each),
    the 15 vec4 uniform slots, head/ear/paw anchors and bone polylines.
 2. Live overlay and Studio preview draw through `ui/shader` (Kage compiled to
