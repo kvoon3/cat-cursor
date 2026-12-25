@@ -1,27 +1,26 @@
-# Cat Cursor on mygo — architecture
+# Cat Cursor on mygo — architecture and verification record
 
 Port of the Swift/Metal app in `../Sources` to one Go native-UI app on
-`github.com/egoist/mygo` v1.0.0-beta.16. Windows is verified on the
+`github.com/egoist/mygo` v1.0.0-beta.16. Windows 11 is verified on the
 development machine; macOS and Linux build from the same tree and fall
-back to the portable platform implementation (see Platform below).
+back to the portable platform implementation.
 
 ## Ownership (one owner per piece of state)
 
 | State | Owner | Lives on | Notes |
 |---|---|---|---|
 | Prefs + custom styles + selection | `Model` | main thread | persisted to `settings.json` / `styles.json` |
-| Live cursor runtime (follower, animator, dot, yarn, window bounds) | `Overlay` | main thread, driven by its own `ui.OnFrame` loop | reads `Model` each frame |
-| Studio view state | `Studio` signals | main thread | writes through `Model`; refreshes from `Model.OnStyle` / `OnPrefs` via `Window.Update` |
-| OS input counters (clicks, scroll, keys, volume) | `Platform` hooks | atomic counters | hooks never call UI; overlay reads per frame |
-| Rendered stills / thumbnails / icons | `Still` + `Sticker` | pure functions + small caches | keyed by style content |
+| Live cursor runtime (follower, animator, dot, yarn, window bounds) | `Overlay` | main thread, `ui.OnFrame` loop on the cat window | reads `Model` each frame |
+| Studio view state | `Studio` signals | main thread | writes through `Model`; `SyncFromModel` pulls state back |
+| OS input counters (clicks, scroll, keys, volume) | `Platform` hooks | atomic counters | hooks never call UI; `Poll` consumes them per frame |
+| Rendered stills / thumbnails / icons | `Still` + `Sticker` | pure functions + caches | always the CPU rasterizer |
 
 Rules:
 - Signals are written only in handlers / effects on the main thread. Background
-  goroutines (hooks, audio, dialogs) post via `Window.Update` or `ui.Context.Post`.
-- Platform hooks only bump atomics; `Follower` and animation math stay pure and
-  testable with scripted `MouseSample`s (same contract as `SelfTest.logic`).
-- `Model`, `Follower`, `Animator`, `Rig`, `Yarn` depend only on the standard
-  library, so logic tests run without a window or GPU.
+  goroutines post via `ui.Context.Post` or `Window.Update`.
+- Platform hooks only bump atomics; `Follower`, `Animator`, `Rig`, `Yarn` and
+  `Overlay.frame` stay deterministic with scripted `MouseSample`s.
+- `Model`, `Follower`, `Animator`, `Rig`, `Yarn` use only the standard library.
 
 ## File map
 
@@ -31,211 +30,57 @@ Core (stdlib only):
 - `rig.go` — `Prim`, `Uniforms`, `Part`, `RigFrame`, `BuildRig`
 - `follower.go` — `MouseSample`, `Follower`
 - `yarn.go` — yarn physics (`ScreenRect`, `Yarn`)
-- `model.go` — `Model`, persistence, store folder
+- `model.go` — `Model`, persistence, store folder, copy-on-write edits
 
 Rendering:
-- `shader.go` — Kage port of the `Renderer.swift` fragment shader
-- `raster.go` — Go CPU rasterizer of the same math (stills, thumbnails, icons, goldens)
-- `renderer.go` — `renderCat` (shader/raster), `drawSticker`, preview/overlay canvas element
+- `shader.go` — Kage port of the `Renderer.swift` fragment shader (48 prims as uniform arrays)
+- `raster.go` — float32 Go CPU rasterizer of the same math (stills, thumbnails, icons, goldens)
+- `renderer.go` — `DrawCat` (GPU shader when accelerated, CPU bitmap otherwise, sticker for pictures)
 - `effects.go` — speech bubble, Zzz, hearts, stars, tap marks, bones (`ui.Painter`)
-- `sticker.go` — emoji / picture sticker bitmaps with outline
-- `still.go` — `StillImage`, `Head`, `AppIcon`, `Thumb`, `Sheet`, PNG helpers
+- `sticker.go` — emoji / picture sticker bitmaps with 32-direction outline, live transforms
+- `still.go` — `StillImage`, `StillHead`, `StillAppIcon`, `StillThumb`, `StillSheet`, `PNGEncode`
 
 Runtime / shell:
-- `platform.go` — `Platform` interface + `SystemState` read by the overlay
-- `platform_windows.go` — Win32 hooks: cursor, mouse buttons/wheel, keyboard, volume, busy/menu heuristics, hide cursor
-- `platform_other.go` — portable fallback (mygo `Screen` cursor, no global hooks)
-- `sounds.go` — wav decode + `Sound.Play`, `Sounds.Name(act, animal)`
-- `overlay.go` — `Overlay`: cat window, dot window, frame loop, script/selftest mode
-- `yarnwin.go` — yarn window + `Paint` (input region, grab/throw)
-- `tray.go` — tray icon + dynamic menu (`buildMenu`)
-- `icons.go` — tray head PNG, app icon PNG
-- `main.go` — CLI flags, wiring, single instance, hotkey, Studio window, quit
+- `platform.go` — `InputState`, `Platform` interface
+- `platform_windows.go` — Win32: WH_MOUSE_LL/WH_KEYBOARD_LL hooks, GetCursorPos + DPI,
+  transparent system cursor hide/restore, COM volume + volume-key fallback, foreground/menu heuristics
+- `platform_other.go` — portable fallback (`mygo.Screen.CursorScreenPoint`, no global hooks)
+- `sounds.go` — embedded `sounds/*.wav` decode + `Sounds.Play`
+- `overlay.go` — `Overlay`: cat window, dot window, frame loop, scripted selftest
+- `yarnwin.go` — yarn window, input region, painter ball
+- `tray.go` — dynamic tray menu (toggle, Style submenu with thumbnails, yarn, sounds, Customize, Quit)
+- `icons.go` — cached tray icon, app icon and menu icon PNGs from the CPU stills
+- `main.go` — CLI flags, single instance, hotkey, tray, Studio window, lifecycle
+- `selftest.go` — `--logictest` checks, scripted pointer for `--selftest`
 
 Studio:
-- `studio.go` — window view: header, stage column, editor/cursor tabs, gallery
-- `studio_stage.go` — preview stage element, act buttons (wrap flow)
-- `studio_style.go` — style editor + cursor settings panels
+- `studio.go` — window view: header, body (stage + panel), gallery, delete confirmation
+- `studio_stage.go` — animated clipped preview, drag-to-turn, Show bones, 16 act pills
+- `studio_style.go` — style editor and cursor settings panels; async thumbnail/head caches
 
-Tests / harness:
-- `core_test.go` — port of `SelfTest.logic`
-- `render_test.go` — raster golden + shader compile + still comparisons
-- `ui_test.go` — `ui.Tester` tests for Studio
-- `selftest.go` — `--logictest`, `--selftest <dir>`, `--shot <dir>`, `--icon`, `--sheet`
+Tests: `core_test.go`, `render_test.go`, `sounds_test.go`, `platform_windows_test.go`,
+`shell_test.go`, `ui_test.go`.
 
 ## Rendering
 
-The original draws everything in one Metal fragment shader over a 240x220
-unit canvas: capsules (`Prim` = 5 vec4), smooth-min union, outline rim,
-procedural patterns, face features, shadow and halo, premultiplied alpha.
-The port keeps that geometry pipeline intact:
-
-1. `BuildRig` produces the same `RigFrame` (prims + uniforms + anchor points + bones).
-2. Live overlay and Studio preview draw via `ui/shader` (Kage) with the prims
-   as uniform arrays (`PA`, `PB`, `PSH`, `PUP`, `PINFO`, `Count`) — GPU on D3D11/Metal/Vulkan.
-3. Stills (thumbnails, tray/app icons, sheets, golden tests) use `raster.go`, a
-   direct Go port of the same per-pixel math, so they run on any goroutine with
-   no window and are deterministic.
-4. Effects are vector overlays drawn after the shader with `ui.Painter` in
-   canvas coordinates mapped into the element rect; stills reuse the same
-   effects through `ui.RenderDraw`.
+1. `BuildRig` produces the original `RigFrame`: prims (capsule SDFs, 5 vec4 each),
+   the 15 vec4 uniform slots, head/ear/paw anchors and bone polylines.
+2. Live overlay and Studio preview draw through `ui/shader` (Kage compiled to
+   D3D11/Metal/Vulkan): flattened `PA/PB/PSH/PUP/PINFO [48]vec4` + `Count` + `View`,
+   uniforms pushed per frame with one persistent `*shader.Values` (zero alloc).
+   Shader coords: `p = vec2(pos.x, rectSize().y - pos.y) / scale`,
+   `scale = rectWidth/240` DIPs, `aa = 1.3/(scale*pixelScale())`.
+3. Stills (thumbnails, head, app icon, sheet, goldens) use `raster.go`, a float32
+   port of the same per-pixel math: deterministic, transparent RGBA, ~60 ms per
+   142×142 thumbnail. `ui.RenderDraw` + the shader interpreter matches it within
+   1/255 but is ~1.25 s per thumbnail (only effects layers in stills use it, with
+   a black/white double pass to recover alpha).
+4. Effects are vector overlays after the shader in canvas coordinates mapped to
+   the element rect; bones when toggled on non-picture styles.
 5. Sticker characters (emoji / user picture) replace the rig: bitmap + outline
-   generated once per style, transformed per act like `CatView.drawSticker`.
+   generated once per style key, transformed per act like `CatView.drawSticker`.
 
-Open details settled by the feasibility probes (fill in when reports land):
-- Win32 hook mechanisms and cursor hiding method
-
-### F4 — app shell
-
-- Tray (in `WhenReady`): `mygo.NewTray(TrayOptions{ID, Icon: png, ToolTip})`; rebuild via
-  `tray.OnMenuWillOpen(func(){ tray.SetMenu(buildMenu()) })`. Items: `MenuItemCheckbox` /
-  `MenuItemRadio` + `Checked`, `Icon: mygo.NewMenuIcon(png32, template)`, `Disabled`,
-  `mygo.Separator()`, `Role: mygo.RoleQuit`. Windows left-click only fires `OnClick`; call
-  `tray.PopUpMenu()` there for menu-on-click (right-click opens the menu natively). Never
-  call `PopUpMenu` re-entrantly from a menu Click handler.
-- Global shortcut (inside `WhenReady`; panics before `App.Run`):
-  `mygo.GlobalShortcut.Register("CmdOrCtrl+Alt+C", fn)` -> Ctrl+Alt+C on Windows, Cmd+Option+C
-  on macOS; `Alt+Super+C` = Win+Alt+C. Callback on main thread; conflict returns error.
-- Single instance: `if !mygo.App.RequestSingleInstanceLock() { return }` and
-  `mygo.App.OnSecondInstance(func(args []string, workdir string){...})`.
-- Audio: `audio.DecodeSound(wavBytes)` (WAV built in, ~0.5 ms per file);
-  `snd.NewPlayer().SetVolume(v).Play()` overlaps freely from any goroutine; no App.Run needed.
-  This dev VM reports `audio: no audio output` (no WASAPI endpoint) — playback path unverified aurally.
-- Login item: `mygo.App.SetOpenAtLogin(bool)` / `OpenAtLogin()` / `WasOpenedAtLogin()` (HKCU Run).
-- Paths: `mygo.App.Path(mygo.PathUserData)` = `%AppData%\<App.Name()>`; `SetPath` overrides;
-  `CATCURSOR_DIR` env override handled in our Model.
-- Lifecycle: tray-only app stays alive; close-to-tray = `win.OnClose` PreventDefault + Hide;
-  quit order OnBeforeQuit -> OnClose(e.Quitting) -> OnWillQuit -> OnQuit; headless flags run
-  before `App.Run` and `os.Exit`.
-- Build: `go tool mygo build` -> `build/windows-amd64/<exe>` + NSIS installer, embeds
-  `resources/icon.png`; `go build`; `GOOS=darwin GOARCH=arm64` and `GOOS=linux GOARCH=amd64`
-  cross-compile; `go tool mygo vet .` clean. `win.SetIcon(png)` sets title/taskbar icon;
-  `SetActivationPolicy(ActivationPolicyAccessory)` is a macOS-only no-op.
-
-### F2 — shader port
-
-- Kage has no structs/ternaries: flatten `Prim` into `var PA, PB, PSH, PUP, PINFO [48]vec4`,
-  plus 15 `vec4` scalar uniforms + `Count int` + `Time float`. Dynamic uniform-array indexing,
-  variable-bound `for`, `atan2`, `step`/`smoothstep` (reversed edges too), `fract`, `mix`,
-  `int()` casts and short-circuit bools all work. Literals need `0.5`, not `.5`.
-- Per-frame uniforms: one persistent `*shader.Values`; `vals.Floats(UPA, buf...)` over a
-  reused `[192]float32` per array (0 allocs, ~1.2 µs for 5 arrays + scalars).
-- Shader math: `p = vec2(pos.x, rectSize().y - pos.y) / scale`, `scale = rectWidth/240`
-  (DIPs per unit); AA uses `pixelScale()` so `aa = 1.3 / (scale * pixelScale())`.
-  Output premultiplied alpha; transparent root keeps alpha in `CapturePage()`.
-- Measured: 0.50 ms median frame on D3D11 (p95 1.1 ms); cold GPU init ~212 ms first frame,
-  ~18 ms warm cache. First cold frame may render on the CPU interpreter.
-- Stills: hand-written Go rasterizer (port of the same math, float32) = 56–72 ms per
-  142x142 thumbnail, 148–218 ms per 240x220 frame, deterministic, alpha-preserving.
-  `ui.RenderDraw` + shader interpreter matches it within 1/255 but costs 1.25–1.9 s per
-  thumbnail (golden tests only). `ui.Tester.Image()` / `RenderDraw` flatten alpha over white.
-- Window sizing: a resizable frameless window loses 16x8 px to invisible borders; use
-  `DisableResize: true` (and/or `UseContentSize`) so content == requested size.
-
-## Probe findings (settled)
-
-### F1 — overlay windows (Windows)
-
-- Overlay options: `Frameless, Transparent, AlwaysOnTop, DisableFocus, SkipTaskbar,
-  DisableResize, DisableMinimize, DisableMaximize, DisableClose, DisableFullScreen,
-  DisableShadow, IgnoreMouseEvents: true, Width/Height, Position`, root
-  `c.Root().Style(s.Background(s.Transparent))`. With `DisableFocus`, `Show()` is
-  inactive; window stays above normal windows, no taskbar/Alt-Tab entry, no focus steal.
-- **Never set `DisableMove`**: on Windows it makes `SetPosition`/`SetBounds` silent
-  no-ops (SWP_NOMOVE on every SetWindowPos).
-- `SetPosition`/`Bounds` are in DIPs (scale 1.0 verified; DPI≠1 / multi-monitor not).
-  Moving + repainting from `ui.OnFrame` holds display rate (~0.5 ms work/frame);
-  `OnFrame` pauses while hidden. Goroutine `SetPosition` is safe (hops to main).
-- Click-through: `IgnoreMouseEvents: true` for cat/dot. Yarn: `IgnoreMouseEvents: false`
-  + `win.SetInputRegion([]mygo.Rectangle{{X:8,Y:8,Width:48,Height:48}})` (window-local
-  DIPs) works with `DisableFocus`; region flip latency ≤26 ms (re-assert after show).
-- `CapturePage()` returns RGBA PNG with alpha preserved. `SetOpacity`, `Hide`,
-  `ShowInactive`, `App.Quit` all work; hidden windows keep the app alive when
-  `App.OnWindowAllClosed(func(){})` is registered.
-
-### F5 — Studio widgets
-
-- Widgets: `ui.Switch(sig, label)`, `ui.Checkbox`, `ui.Slider(*Signal[float64], min, max)`,
-  `ui.Select(*Signal[string], items)`, `ui.Segmented(*Signal[int], labels...)`,
-  `ui.TextInput(sig).MaxLength(10).Label(..)`, `ui.ColorPicker(*Signal[s.Color])`
-  (`s.Hex` round-trips), `ui.Button(...).Disabled(...)`, `ui.PrimaryButton`,
-  `ui.AlertDialog(open, title, msg, ui.AlertButton{...})`, `mygo.Dialog.Open(...)`.
-- Gallery: `ui.For(items, key, row)` keyed by id; `ui.NewBitmap(rgba)` + `ui.Image(bmp).Fit(ui.Cover)`;
-  refresh pixels with `bmp.Update(img)`; horizontal strip = `ui.Row` with `s.Overflow(s.ScrollX)`.
-- Layout: panel column `s.Height(s.Fill)` + `ui.ScrollView().Style(s.Grow(1))`; wrapping pills =
-  `ui.Row().Style(s.Wrap(true), s.GapX(6), s.GapY(6))`.
-- Preview: `Element.Draw` + `ui.OnFrame` + `el.Repaint()`; `OnPointer` (Press/Move/Release,
-  X/Y local, Button) for drag-to-turn. 436x400 redraw ≈ 0.5 ms paint + ~10 ms GPU present.
-- Text: `p.ShapeText`/`p.Text` render color emoji; halo text via `ui.ShapeRichText([]ui.Span{{Text, Style: ui.TextStroke(4, white)}}, ...)` + `p.TextSpans`; `s.Font("Comic Sans MS")` available (no Chalkboard SE).
-- Images in Draw: `p.Image(bmp, r, ui.FillBox)`, `p.ImageRegion(bmp, srcPx, dst, ui.ImageOptions{FlipX, FlipY})`,
-  `p.Transform(ui.Rotation(deg)/ui.Scaling/Translation, fn)`.
-- Tester: `ui.NewTester` clicks/types/drags; `tt.Image()`, `tt.Advance`, `tt.Stats()`,
-  `tt.Untracked()`, `tt.StaticEffects()`; slider/color-picker popup not pointer-drivable in tester
-  (use signals/keys in tests). `go tool mygo vet .` clean.
-
-### F3 — Windows global input / system state
-
-- Cursor: raw `GetCursorPos` (physical px, ~3 µs, no main-thread hop) at 60 Hz on a
-  goroutine; convert px -> DIP with the monitor DPI (`GetDpiForMonitor`, 96 fallback) so
-  screen points match mygo window positions. `mygo.Screen.CursorScreenPoint()` is DIPs but
-  costs a main-thread roundtrip (~117 µs) — use it only outside the frame loop if at all.
-- Mouse hook: `SetWindowsHookExW(WH_MOUSE_LL=14, cb, 0, 0)` on a `runtime.LockOSThread()`
-  goroutine with a `GetMessageW` loop; callback returns `CallNextHookEx` immediately and
-  only bumps atomics: `WM_LBUTTONDOWN/RBUTTONDOWN/MBUTTONDOWN` counters, wheel accumulator
-  (`int16(mouseData>>16)`) from `WM_MOUSEWHEEL/WM_MOUSEHWHEEL`. Callback ~20 µs; stop via
-  `PostThreadMessageW(tid, WM_APP+1)` then `UnhookWindowsHookEx`. Injected flag `LLMHF_INJECTED=0x1`.
-  Held buttons: `GetAsyncKeyState(VK_LBUTTON/RBUTTON/MBUTTON) & 0x8000` (do not rely on bit 0).
-- Keyboard hook: `WH_KEYBOARD_LL=13` same pattern; count `WM_KEYDOWN`/`WM_SYSKEYDOWN` for
-  typing; volume keys `VK_VOLUME_UP 0xAF / DOWN 0xAE / MUTE 0xAD` for the meow cue. Injected
-  flag `LLKHF_INJECTED=0x10` (not 0x1). Do not use mygo `GlobalShortcut` for volume keys
-  (RegisterHotKey consumes them).
-- Hide arrow: `ShowCursor(false)` does not work across windows. Create a transparent cursor
-  (`CreateCursor(hInst, 0,0,32,32, andMask 0xFF, xorMask 0)`) and `SetSystemCursor(h, OCR_NORMAL=32512)`;
-  restore with `SystemParametersInfoW(SPI_SETCURSORS=0x57, 0,0,0)` (~0.5 ms, no admin).
-  The hidden state persists across process death: call `SPI_SETCURSORS` once at startup to
-  self-heal, restore on quit/shutdown, and re-apply after a cursor reset if needed.
-- Volume: COM `IMMDeviceEnumerator -> IMMDevice::Activate -> IAudioEndpointVolume::
-  GetMasterVolumeLevelScalar` works in pure Go via syscall; this VM has no active render
-  endpoint (`ELEMENT_NOT_FOUND`) -> treat unknown volume as nil and fall back to the
-  volume-key counter with loudness 0.7. Slow poll at 5 Hz.
-- Foreground: poll every ~0.2 s: `GetForegroundWindow -> GetWindowThreadProcessId ->
-  QueryFullProcessImageNameW` (26–45 µs). Busy heuristic: foreground exe basename changed
-  to a new non-own process -> busy for 12 s. Menu open: `FindWindowW("#32768", 0)` +
-  `IsWindowVisible` (works while a popup menu is open; `GetForegroundWindow` does not
-  return the menu). Handle `hwnd == 0`.
-- Timing: Go `time.Since` has ~0.5 ms granularity here; use `QueryPerformanceCounter` for
-  any µs-scale measurement inside hooks.
-
-## Implementer contracts
-
-### Rendering (`shader.go`, `raster.go`, `renderer.go`, `effects.go`, `sticker.go`, `still.go`)
-
-```go
-// DrawCat paints the live character + effects into r (canvas 240x220 mapped to r).
-// GPU shader when p.Accelerated(), else CPU raster bitmap. Picture styles draw the sticker.
-func DrawCat(p *ui.Painter, r ui.Rect, a *Animator, st Style, bones bool)
-
-type CropRect struct{ X, Y, W, H float32 } // canvas units, origin bottom-left (CG semantics)
-type StillOpts struct {
-    Act     Act      // ActIdle when ActNone
-    T       float32
-    Heading float32  // default -2.3
-    Scale   float32  // px per canvas unit (default 2)
-    Crop    CropRect // default 0,0,240,220
-    Shadow  float32  // 0..1 default 1
-    Bones   bool
-    Tweak   func(*Pose)
-}
-func StillImage(st Style, o StillOpts) *image.RGBA // transparent straight-alpha RGBA
-func StillHead(st Style, px float32) *image.RGBA
-func StillAppIcon(st Style, px int) *image.RGBA
-func StillThumb(st Style) *image.RGBA
-func StickerImage(st Style) *image.RGBA // 360x360, cached by style key
-func PNGEncode(img image.Image) []byte
-func StillSheet(path string) error
-```
-
-### Platform + sounds (`platform.go`, `platform_windows.go`, `platform_other.go`, `sounds.go`)
+## Platform
 
 ```go
 type InputState struct {
@@ -244,46 +89,79 @@ type InputState struct {
     CursorArrow  bool        // system cursor is the plain arrow
 }
 type Platform interface {
-    Poll(now time.Time) InputState // pull OS state; consumes click/scroll/volume events; slow checks internal (~0.2 s)
+    Poll(now time.Time) InputState // consumes click/scroll/volume events; slow checks internally (~5 Hz)
     KeepCursorHidden(hidden bool)  // called every frame; hide/show the system arrow safely
-    Shutdown()                     // unhook threads, restore cursor
+    Shutdown()                     // unhook threads, restore cursor, idempotent
 }
-func NewPlatform() Platform // build-tagged: Windows Win32 impl, portable fallback otherwise
-func (s *Sounds) Play(act Act, animal Animal, volume float64)
-func SoundName(a Act, an Animal) string
-func NewSounds() *Sounds   // embeds sounds/*.wav; decode lazily or at init
-func (s *Sounds) Broken() []string
+func NewPlatform() Platform
 ```
 
-## Platform
+`platform_windows.go` implements the Win32 mechanisms proven by the feasibility
+probe (see below). `platform_other.go` (`//go:build !windows`) polls
+`mygo.Screen.CursorScreenPoint()` and reports no global clicks/keys/volume/hide:
+the cat still follows the pointer and animates from time and idle; a native
+macOS/Linux input layer is future work.
 
-`Platform` is an interface; `Overlay` consumes a `SystemState`-style sample:
+## Verified feasibility findings
 
-```go
-type Platform interface {
-    CursorPos() V2                  // screen points, y down
-    Sample() MouseSample            // fills P, buttons/clicks/scroll/volume/busy/small
-    KeepCursorHidden(hidden bool)   // called each frame while enabled
-    Shutdown()                      // restore cursor, unhook
-}
-```
+- **Overlay windows (F1)**: `Frameless, Transparent, AlwaysOnTop, DisableFocus,
+  SkipTaskbar, DisableResize, DisableMinimize/Maximize/Close/FullScreen,
+  DisableShadow, IgnoreMouseEvents: true` with root
+  `ui.Current().Root().Style(s.Background(s.Transparent))` composites cleanly on
+  Windows (CapturePage keeps alpha). **Never set `DisableMove`** — it makes
+  `SetPosition`/`SetBounds` silent no-ops. Moving + repainting from `ui.OnFrame`
+  holds display rate. Yarn window: `IgnoreMouseEvents:false` + `SetInputRegion`
+  (window-local DIPs, works with `DisableFocus`). Show is inactive; windows have
+  no taskbar/Alt-Tab entry; hidden windows keep the app alive.
+- **Shader (F2)**: Kage has no structs/ternaries; dynamic uniform-array indexing,
+  variable-bound loops, `atan2`, reversed `smoothstep`, `int()` casts work.
+  Measured 0.50 ms median frame on the AMD iGPU (p95 1.1 ms); GPU vs CPU reference
+  differs only on 1-px AA edges; prefetched pipeline cache ~18 ms warm.
+- **Win32 input (F3)**: `WH_MOUSE_LL` (14) / `WH_KEYBOARD_LL` (13) on
+  `LockOSThread` goroutines with atomic counters; `GetAsyncKeyState & 0x8000` for
+  held buttons; raw `GetCursorPos` + monitor DPI (DIPs) at 60 Hz; mid-hook
+  timing needs `QueryPerformanceCounter`. Hide arrow via transparent
+  `CreateCursor` + `SetSystemCursor(OCR_NORMAL)`, restore with
+  `SystemParametersInfo(SPI_SETCURSORS)`; hidden state survives crashes, so
+  startup self-heals with `SPI_SETCURSORS`. COM `IAudioEndpointVolume` works in
+  pure Go (this VM has no render endpoint → volume-key fallback loudness 0.7).
+  Menu open: `FindWindowW("#32768")` + `IsWindowVisible`; foreground exe change
+  drives the busy/waiting animation.
+- **Shell (F4)**: tray `OnMenuWillOpen` + `SetMenu(buildMenu())`; Windows
+  left-click fires only `OnClick` → call `PopUpMenu` there; `NewMenuIcon(png, t)`
+  wants PNG ≥32×32; global shortcut `CmdOrCtrl+Alt+C` inside `WhenReady`
+  (main-thread callback); `RequestSingleInstanceLock` + `OnSecondInstance`;
+  built-in WAV decode (~0.5 ms per file) and overlapping `NewPlayer().Play()`;
+  `SetOpenAtLogin/OpenAtLogin` (HKCU Run); `go tool mygo build` embeds
+  `resources/icon.png`; darwin/linux cross-compile.
+- **Studio widgets (F5)**: `ui.ColorWell` for swatches, `ui.ColorPicker` is the
+  full inline panel; `ui.Slider(*Signal[float64], lo, hi)`, `ui.Select`, `ui.Segmented`,
+  `ui.TextInput(...).MaxLength(10)`, `ui.For` keyed galleries with
+  `ui.NewBitmap`/`ui.Image(...).Fit(ui.Cover)` + `bitmap.Update`, `s.Wrap(true)`
+  pill rows, `ui.ScrollView().Style(s.Grow(1))` in a fixed-height column,
+  `ui.AlertDialog`, `ui.OnPointer`, `ui.OnFrame`, `p.Transform`, halo text via
+  `ui.TextStroke` + `p.TextSpans`. Tester cannot pointer-drag sliders; test via
+  signals/keyboard.
 
-`platform_windows.go` implements it with Win32 (low-level mouse/keyboard hooks
-for click/wheel/key counters, `GetCursorPos`, transparent system cursor,
-volume endpoint, foreground heuristics). `platform_other.go` uses
-`mygo.Screen.CursorScreenPoint` and reports no global clicks/keys — the cat
-still follows the pointer and animates from time/idle. Platform files are
-build-tagged; `GOOS=darwin` and `GOOS=linux` must compile.
+## Verification log (Windows 11, 1920×1080 @100%, AMD Radeon iGPU)
 
-## Verification
+| Check | Command | Result |
+|---|---|---|
+| Format / static | `gofmt -l .`; `CGO_ENABLED=0 go vet ./...`; `go tool mygo vet .` | clean |
+| Unit + UI tests | `CGO_ENABLED=0 go test ./...` | ok (~2.3 s): core/self-test logic, model, rig, yarn, raster goldens, shader compile, platform hook-callback units, shell helpers, Studio tester |
+| Logic CLI | `CatCursor.exe --logictest` | 37 PASS, exit 0 |
+| Cross-compile | `GOOS=darwin GOARCH=arm64 go build`; `GOOS=linux GOARCH=amd64 go build` | ok |
+| Production build | `go tool mygo build` | `build/windows-amd64/Cat Cursor.exe` 14.6 MB + NSIS installer 5.1 MB |
+| Visual parity | `render.out` stills vs `../docs/characters.png`, `../docs/reactions.png` | 12 characters + 10 reactions match |
+| Studio | `--snapshot` (+ `--cursortab`) `CapturePage` | layout, thumbnails, ColorWells, cursor settings verified |
+| Live overlay script | `--selftest <dir>` with external desktop capture (20 frames) | exit 0 in 10.6 s; cat tracks scripted pointer over a real window, clean transparency |
+| Real cursor tracking | `--background --quit-after 4` + moved pointer to (1100,520) | dot centred at pointer; cat feet at (1080.4,525.8) ≈ resting target; exit 0 |
+| Cursor hide/restore | `--background --quit-after 5` + `GetIconInfo` mask check | before `hbmColor=True ff=0.76`; during `hbmColor=False` (transparent); after `hbmColor=True ff=0.76`; no leftovers |
+| Yarn | `--background --yarn --quit-after 3` | ball rendered next to cat over real desktop; exit 0 |
+| Platform live hook test | `CATCURSOR_OS_TESTS=1 go test -run TestHooksLive` | wheel event through WH_MOUSE_LL, cursor hide/restore, Shutdown |
 
-- `CGO_ENABLED=0 go test ./...` — core logic (ported SelfTest), raster/golden,
-  UI tester tests.
-- `go tool mygo vet .` — MyGo native-UI checks.
-- `go build -o build/CatCursor.exe .` and `go tool mygo build` — real app.
-- Live run: launch with `--selftest <dir>` (scripted pointer, captured frames +
-  screen captures), inspect PNGs against `../docs/characters.png`,
-  `../docs/reactions.png`; check tray icon, Studio screenshot, cursor hiding,
-  synthetic click/scroll via Win32 to confirm hooks.
-- `--logictest` prints PASS/FAIL per logic check and exits.
-- Cross-compile: `GOOS=darwin GOARCH=arm64 go build`, `GOOS=linux GOARCH=amd64 go build`.
+Not verified here: audible sound (VM has no WASAPI endpoint; decode/play path
+tested), tray icon/menu visuals beyond creation-without-error (mechanics proven
+in the F4 probe with mygo-automation), yarn drag/right-click interaction through
+the real input region (region mechanism proven in F1), multi-monitor / DPI ≠ 100%
+coordinates, and macOS/Linux runtime behavior.

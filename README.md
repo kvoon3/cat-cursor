@@ -46,4 +46,13 @@ Change the colours, pattern, eyes, ears, tail and accessories, use any emoji or 
 
 Your own styles are saved in `~/Library/Application Support/Cat Cursor/styles.json`. `CATCURSOR_DIR=$(mktemp -d) "build/Cat Cursor.app/Contents/MacOS/CatCursor" --logictest` runs the checks without moving your pointer. `promo/` draws the video and pictures, and `promo/sound.py` makes every sound and the music.
 
+## Go port (mygo)
+
+[`mygo/`](mygo/) rebuilds Cat Cursor as one native-UI Go app on the
+[mygo](https://mygo.run) cross-platform framework (Windows, macOS, Linux).
+It keeps the characters, reactions, Studio, yarn, sounds, tray menu and global
+shortcut. Build and test with `go test ./...` and `go tool mygo build` inside
+`mygo/`; see [`mygo/README.md`](mygo/README.md) for flags, platform status and
+known limitations.
+
 Inspired by a "Cat cursor" concept video shared online. All code and drawings here were made from scratch.
